@@ -6,6 +6,14 @@
 
   const $ = (id) => document.getElementById(id);
   const promptEl = $("prompt");
+  const promptTextEl = $("promptText");
+  let draft = "";
+
+  function setDraft(text) {
+    draft = text;
+    promptTextEl.textContent = text;
+    promptEl.scrollTop = promptEl.scrollHeight;
+  }
   const speakBtn = $("speak");
   const appsBtn = $("appsBtn");
   const placeBtn = $("placeBtn");
@@ -198,7 +206,7 @@
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     messages = [];
     store.set("messages", messages);
-    promptEl.value = "";
+    setDraft("");
     setStatus("Ready");
     renderLatest();
     promptEl.focus();
@@ -213,10 +221,10 @@
   }
 
   async function send() {
-    const text = promptEl.value.trim();
+    const text = draft.trim();
     if (!text || busy) return;
     busy = true;
-    promptEl.value = "";
+    setDraft("");
     if ("speechSynthesis" in window) speechSynthesis.cancel();
 
     messages.push({ role: "user", content: text });
@@ -403,8 +411,9 @@
   }
 
   // --- On-screen keyboard ----------------------------------------------------
-  // The prompt stays read-only so a pinch never opens the glasses' voice /
-  // handwriting composer.
+  // The page has no input, textarea or contenteditable element, so a pinch can
+  // never open the glasses' voice / handwriting composer. Typed text lives only
+  // in `draft` and is shown in a plain <p>.
 
   const fn = (k, label, w = 1, aria = label) => ({ k, label, w, aria });
   const LAYOUTS = {
@@ -434,7 +443,7 @@
 
   function autoShift() {
     if (shift === "lock" || layer !== "letters") return;
-    const v = promptEl.value;
+    const v = draft;
     shift = v === "" || /[.!?]\s$/.test(v) ? "once" : "off";
   }
 
@@ -487,7 +496,7 @@
 
   function insertText(s) {
     if (!s) return;
-    promptEl.value += shift !== "off" ? s.toUpperCase() : s;
+    setDraft(draft + (shift !== "off" ? s.toUpperCase() : s));
     if (shift === "once") shift = "off";
     autoShift();
     updateKeyLabels();
@@ -495,9 +504,7 @@
   }
 
   function backspace() {
-    const chars = Array.from(promptEl.value);
-    chars.pop();
-    promptEl.value = chars.join("");
+    setDraft(Array.from(draft).slice(0, -1).join(""));
     autoShift();
     updateKeyLabels();
     showPromptEnd();
@@ -541,7 +548,7 @@
         renderKeyboard();
         break;
       case "send":
-        if (!promptEl.value.trim() || busy) return;
+        if (!draft.trim() || busy) return;
         closeKeyboard();
         send();
         break;
@@ -595,7 +602,7 @@
       case "Enter":
         if (active === promptEl) {
           e.preventDefault();
-          if (promptEl.value.trim() && !busy) { closeKeyboard(); send(); }
+          if (draft.trim() && !busy) { closeKeyboard(); send(); }
           return true;
         }
         return false; // pinch on a key: the button's own click handles it
@@ -612,7 +619,7 @@
     return typeTyped(e);
   }
 
-  // Lets a physical keyboard (browser / simulator) type into the read-only prompt.
+  // Lets a physical keyboard (browser / simulator) type into the prompt display.
   function typeTyped(e) {
     if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return false;
     e.preventDefault();
@@ -656,7 +663,7 @@
         break;
       }
       case "Enter":
-        if (document.activeElement === promptEl && promptEl.value.trim()) {
+        if (document.activeElement === promptEl && draft.trim()) {
           e.preventDefault();
           send();
         }

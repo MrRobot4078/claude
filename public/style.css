@@ -105,16 +105,22 @@ footer {
   box-shadow: 0 0 0 3px rgba(127, 212, 255, 0.35);
 }
 
-textarea {
+.prompt {
   flex: 1;
+  min-width: 0;
   height: 88px;
-  resize: none;
   padding: 24px 22px;
   font-size: 28px;
   line-height: 1.2;
   overflow: hidden;
+  cursor: pointer;
 }
-textarea::placeholder { color: var(--dim); }
+.prompt-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prompt-text:empty::before { content: attr(data-placeholder); color: var(--dim); }
 
 .icon {
   width: 76px;
@@ -163,12 +169,12 @@ textarea::placeholder { color: var(--dim); }
 
 body.kbd-open footer { height: 64px; }
 body.kbd-open footer .icon { display: none; }
-body.kbd-open textarea {
+body.kbd-open .prompt {
   height: 64px;
   padding: 15px 20px;
   border-color: var(--accent);
 }
-body.kbd-open textarea:focus { border-color: var(--focus); }
+body.kbd-open .prompt:focus { border-color: var(--focus); }
 body.kbd-open .welcome { padding-top: 16px; }
 body.kbd-open .welcome .big { font-size: 32px; margin-bottom: 12px; }
 body.kbd-open .welcome .hint:not(:first-of-type) { display: none; }
