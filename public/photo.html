@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Send a photo to Claude</title>
+  <style>
+    :root { --bg: #0b0b0b; --panel: #1c1c1c; --text: #f5f5f5; --dim: #9aa0a6; --accent: #ff9a6b; --error: #ff7b7b; --ok: #7be0a0; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+      font: 17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      display: flex; justify-content: center;
+    }
+    main { width: 100%; max-width: 520px; padding: 24px 18px 40px; display: flex; flex-direction: column; gap: 16px; }
+    h1 { font-size: 24px; margin: 0; }
+    h1 .mark { color: var(--accent); }
+    p { margin: 0; color: var(--dim); }
+    .pick {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+      min-height: 200px; border: 2px dashed #444; border-radius: 18px; background: var(--panel);
+      cursor: pointer; text-align: center; padding: 16px; overflow: hidden;
+    }
+    .pick.drag { border-color: var(--accent); }
+    .pick .big { font-size: 40px; }
+    .pick img { max-width: 100%; max-height: 360px; border-radius: 10px; display: block; }
+    #file { display: none; }
+    label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+    textarea, input[type="password"] {
+      font: inherit; color: var(--text); background: var(--panel); border: 2px solid #444;
+      border-radius: 12px; padding: 12px; width: 100%;
+    }
+    textarea { min-height: 84px; resize: vertical; }
+    textarea:focus, input:focus { outline: none; border-color: var(--accent); }
+    button.send {
+      font: inherit; font-weight: 700; font-size: 19px; padding: 16px; border-radius: 14px;
+      border: none; background: var(--accent); color: #111; cursor: pointer;
+    }
+    button.send:disabled { opacity: 0.45; cursor: default; }
+    #status { min-height: 1.4em; font-weight: 600; }
+    #status.ok { color: var(--ok); }
+    #status.error { color: var(--error); }
+    .steps { font-size: 15px; }
+    .steps li { margin: 4px 0; color: var(--dim); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><span class="mark">✳</span> Send a photo to Claude</h1>
+    <p>Pick a photo, optionally say what Claude should do, then pinch <b>📷 Photo</b> on your glasses to get the answer.</p>
+
+    <div id="pick" class="pick" role="button" tabindex="0" aria-label="Choose or take a photo">
+      <span class="big">📷</span>
+      <span><b>Choose or take a photo</b></span>
+      <span class="hint">or paste one here</span>
+    </div>
+    <input id="file" type="file" accept="image/*">
+
+    <label class="field">Question (optional)
+      <textarea id="question" maxlength="500" placeholder="e.g. Solve the tasks on this page"></textarea>
+    </label>
+
+    <label id="keyField" class="field" hidden>Access key
+      <input id="key" type="password" autocomplete="off" placeholder="The ACCESS_TOKEN from your server">
+    </label>
+
+    <button id="send" class="send" disabled>Send to glasses</button>
+    <div id="status" role="status" aria-live="polite"></div>
+
+    <ol class="steps">
+      <li>Photos you take with the glasses show up in the Meta AI app. Save one to your phone, then choose it here.</li>
+      <li>Only the 5 newest photos are kept on your server; older ones are deleted.</li>
+    </ol>
+  </main>
+
+  <script>
+  (() => {
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const pick = $("pick"), fileInput = $("file"), questionEl = $("question");
+    const keyField = $("keyField"), keyInput = $("key"), sendBtn = $("send"), statusEl = $("status");
+    const MAX_SIDE = 1568; // larger images are scaled down by Claude anyway
+    let photo = null; // JPEG data URL ready to send
+
+    const store = {
+      get(k, f) { try { const v = localStorage.getItem(k); return v === null ? f : JSON.parse(v); } catch { return f; } },
+      set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* unavailable */ } },
+    };
+
+    // Same access key as the glasses: open this page once as /photo?key=YOUR_ACCESS_TOKEN
+    const params = new URLSearchParams(location.search);
+    if (params.has("key")) {
+      store.set("accessKey", params.get("key"));
+      history.replaceState(null, "", location.pathname);
+    }
+    keyInput.value = store.get("accessKey", "");
+    fetch("api/health").then((r) => r.json()).then((h) => {
+      if (h.locked && !keyInput.value) keyField.hidden = false;
+    }).catch(() => {});
+
+    function setStatus(text, kind = "") {
+      statusEl.textContent = text;
+      statusEl.className = kind;
+    }
+
+    // Re-encode as JPEG: fixes rotation, converts HEIC/PNG and keeps uploads small.
+    async function toJpeg(file) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = url;
+        await img.decode();
+        const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL("image/jpeg", 0.85);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    async function usePhoto(file) {
+      if (!file || !file.type.startsWith("image/")) {
+        setStatus("That isn't a photo.", "error");
+        return;
+      }
+      setStatus("Preparing photo…");
+      try {
+        photo = await toJpeg(file);
+      } catch {
+        photo = null;
+        setStatus("Couldn't read that photo. Try a JPEG or PNG.", "error");
+        sendBtn.disabled = true;
+        return;
+      }
+      const preview = new Image();
+      preview.src = photo;
+      preview.alt = "Selected photo";
+      pick.replaceChildren(preview);
+      sendBtn.disabled = false;
+      setStatus("");
+    }
+
+    pick.addEventListener("click", () => fileInput.click());
+    pick.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); } });
+    fileInput.addEventListener("change", () => usePhoto(fileInput.files[0]));
+
+    document.addEventListener("paste", (e) => {
+      const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
+      if (item) { e.preventDefault(); usePhoto(item.getAsFile()); }
+    });
+    pick.addEventListener("dragover", (e) => { e.preventDefault(); pick.classList.add("drag"); });
+    pick.addEventListener("dragleave", () => pick.classList.remove("drag"));
+    pick.addEventListener("drop", (e) => {
+      e.preventDefault();
+      pick.classList.remove("drag");
+      usePhoto(e.dataTransfer.files[0]);
+    });
+
+    sendBtn.addEventListener("click", async () => {
+      if (!photo) return;
+      const key = keyInput.value.trim();
+      if (key) store.set("accessKey", key);
+      sendBtn.disabled = true;
+      setStatus("Sending…");
+      try {
+        const res = await fetch("api/photo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Access-Token": key },
+          body: JSON.stringify({ image: photo, question: questionEl.value.trim() }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.status === 401) keyField.hidden = false;
+        if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
+        setStatus("Sent ✓  Now pinch 📷 Photo on your glasses.", "ok");
+      } catch (err) {
+        setStatus(err.message || "Sending failed.", "error");
+      } finally {
+        sendBtn.disabled = !photo;
+      }
+    });
+  })();
+  </script>
+</body>
+</html>

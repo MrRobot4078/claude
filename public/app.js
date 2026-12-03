@@ -12,9 +12,10 @@
   function setDraft(text) {
     draft = text;
     promptTextEl.textContent = text;
-    promptEl.scrollTop = promptEl.scrollHeight;
+    promptTextEl.scrollTop = promptTextEl.scrollHeight;
   }
   const speakBtn = $("speak");
+  const photoBtn = $("photoBtn");
   const appsBtn = $("appsBtn");
   const placeBtn = $("placeBtn");
   const resetBtn = $("reset");
@@ -98,10 +99,16 @@
     updateMore();
   }
 
+  // The question line above an answer; photo questions get a 📷 in front.
+  function questionLabel(m) {
+    if (!m.photo) return m.content;
+    return "📷 " + (m.content || "What's in this photo?");
+  }
+
   function renderLatest() {
     const last = messages.length - 1;
     if (last >= 1 && messages[last].role === "assistant") {
-      showExchange(messages[last - 1].content, messages[last].content);
+      showExchange(questionLabel(messages[last - 1]), messages[last].content);
       answerEl.scrollTop = 0;
       setOpenApp(messages[last].app || null);
     } else {
@@ -213,25 +220,29 @@
   }
 
   // What the server sees: text turns, with a note so Claude knows which app "it" refers to.
+  // Photos travel as ids; the server adds the image itself.
   function apiMessages() {
     return messages.map((m) => ({
       role: m.role,
       content: m.app ? `${m.content}\n\n[Saved app "${m.app.title}" (app_id: ${m.app.id})]` : m.content,
+      ...(m.photo ? { photo: m.photo.id } : {}),
     }));
   }
 
-  async function send() {
-    const text = draft.trim();
-    if (!text || busy) return;
+  // Sends the typed draft, or `text` with a photo ({ id, at }) from askAboutPhoto().
+  async function send(text = draft.trim(), photo = null) {
+    if ((!text && !photo) || busy) return;
     busy = true;
     setDraft("");
     if ("speechSynthesis" in window) speechSynthesis.cancel();
 
-    messages.push({ role: "user", content: text });
+    const userMessage = { role: "user", content: text, ...(photo ? { photo } : {}) };
+    messages.push(userMessage);
+    const label = questionLabel(userMessage);
     let answer = "";
     let roundStart = 0;
     let savedApp = null;
-    showExchange(text, "", { streaming: true });
+    showExchange(label, "", { streaming: true });
     setOpenApp(null);
     answerEl.scrollTop = 0;
     setStatus("Thinking…", "busy");
@@ -313,7 +324,7 @@
     store.set("messages", messages.slice(-40));
 
     if (failed && !answer) {
-      showExchange(text, failed, { error: true });
+      showExchange(label, failed, { error: true });
       setStatus("Error", "error");
     } else {
       setStatus(failed ? "Stopped" : "Ready", failed ? "error" : "");
@@ -322,6 +333,52 @@
     fitAnswer();
     updateMore();
     if (savedApp && view === "chat") openAppBtn.focus();
+  }
+
+  // --- Photos ------------------------------------------------------------------
+  // The glasses camera is closed to web apps, so photos come from the phone page
+  // (/photo). Pinching 📷 sends the newest one to Claude with the typed draft, the
+  // question typed on the phone, or no question at all.
+
+  function timeAgo(iso) {
+    const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (!Number.isFinite(s) || s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
+  }
+
+  let fetchingPhoto = false;
+
+  async function askAboutPhoto() {
+    if (busy || fetchingPhoto) return;
+    if (kbdOpen) closeKeyboard({ focus: false });
+    fetchingPhoto = true;
+    setStatus("Getting photo…", "busy");
+    let photo = null;
+    try {
+      const res = await fetch("api/photo/latest", { headers: authHeaders, cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
+      photo = body.photo;
+    } catch (err) {
+      setStatus("Error", "error");
+      showExchange("📷 Photo", err.message || "Couldn't get the photo.", { error: true });
+      setOpenApp(null);
+      return;
+    } finally {
+      fetchingPhoto = false;
+    }
+    if (!photo) {
+      setStatus("No photo yet");
+      showExchange("📷 Photo", `No photo yet. On your phone, open ${location.host}/photo and send one.`);
+      setOpenApp(null);
+      return;
+    }
+    const text = draft.trim() || photo.question || "";
+    await send(text, { id: photo.id, at: photo.at });
+    if (!statusEl.classList.contains("error")) setStatus(`Photo from ${timeAgo(photo.at)}`);
+    photoBtn.focus();
   }
 
   function openApp(id) {
@@ -438,7 +495,7 @@
   const keyRows = () => [...keyboardEl.children].map((row) => [...row.children]);
 
   function showPromptEnd() {
-    promptEl.scrollTop = promptEl.scrollHeight;
+    promptTextEl.scrollTop = promptTextEl.scrollHeight;
   }
 
   function autoShift() {
@@ -528,6 +585,7 @@
     kbdOpen = false;
     keyboardEl.hidden = true;
     document.body.classList.remove("kbd-open");
+    promptTextEl.scrollTop = 0;
     fitAnswer();
     updateMore();
     if (focus) promptEl.focus();
@@ -631,13 +689,14 @@
 
   // --- Input -----------------------------------------------------------------
 
+  photoBtn.addEventListener("click", () => { if (view === "apps") showChat(); askAboutPhoto(); });
   speakBtn.addEventListener("click", () => setSpeak(!speakAloud));
   placeBtn.addEventListener("click", togglePlace);
   appsBtn.addEventListener("click", () => (view === "apps" ? showChat() : showApps()));
   resetBtn.addEventListener("click", () => { if (view === "apps") showChat(); resetChat(); });
   openAppBtn.addEventListener("click", () => openApp(openAppBtn.dataset.id));
 
-  const footerControls = [promptEl, speakBtn, placeBtn, appsBtn, resetBtn];
+  const footerControls = [promptEl, photoBtn, speakBtn, placeBtn, appsBtn, resetBtn];
 
   function moveFocusIn(list, delta) {
     const i = list.indexOf(document.activeElement);
