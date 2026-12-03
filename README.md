@@ -4,7 +4,7 @@ A web app that puts Claude on your **Meta Ray-Ban Display** glasses. Pinch to sp
 
 Claude can also **write new apps for your glasses**. Say *"make me a pomodoro timer"* and Claude writes the code, saves it and shows an **▶ Open** button. Then say *"make the numbers bigger"* and Claude reads its own code and updates the app.
 
-- **Pinch the "Ask Claude…" box** to open the glasses' voice and handwriting composer. Your message is sent as soon as you finish.
+- **Pinch the "Ask Claude…" box** to open the on-screen keyboard. Move between keys with swipes, pinch to type, and pick **Send** when you're done. The glasses' voice and handwriting input is turned off.
 - **Swipe ↑ / ↓** to page through long answers.
 - **Swipe ← / →** to move between the ask box and the buttons:
   - **🔈 Voice:** reads Claude's answers aloud (🔊 when on).

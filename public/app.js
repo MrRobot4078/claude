@@ -1,7 +1,6 @@
 // Claude for Meta Ray-Ban Display.
 // Input on the glasses arrives as ArrowUp/Down/Left/Right, Enter (pinch) and
-// Escape (back). Pinching a focused textarea opens the on-glasses voice /
-// handwriting composer; the result comes back through `input`/`change` events.
+// Escape (back). Text is entered only through the on-screen keyboard.
 (() => {
   "use strict";
 
@@ -216,7 +215,6 @@
   async function send() {
     const text = promptEl.value.trim();
     if (!text || busy) return;
-    if (composerOnce) lockPrompt();
     busy = true;
     promptEl.value = "";
     if ("speechSynthesis" in window) speechSynthesis.cancel();
@@ -406,7 +404,7 @@
 
   // --- On-screen keyboard ----------------------------------------------------
   // The prompt stays read-only so a pinch never opens the glasses' voice /
-  // handwriting composer. The "Mic" key unlocks it for a single composer use.
+  // handwriting composer.
 
   const fn = (k, label, w = 1, aria = label) => ({ k, label, w, aria });
   const LAYOUTS = {
@@ -414,29 +412,21 @@
       [..."qwertzuiopü"],
       [..."asdfghjklöä"],
       [fn("shift", "⇧", 1.5, "Shift"), ..."yxcvbnm", fn("back", "⌫", 1.5, "Delete")],
-      [fn("layer", "123", 1.5, "Numbers and symbols"), fn("mic", "Mic", 1.5, "Speak or write instead"), ",", fn("space", "space", 4, "Space"), ".", fn("send", "Send", 2)],
+      [fn("layer", "123", 1.5, "Numbers and symbols"), ",", fn("space", "space", 5.5, "Space"), ".", fn("send", "Send", 2)],
     ],
     symbols: [
       [..."1234567890"],
       [..."-/:;()€&@\""],
       [..."ß?!'%+=#*", fn("back", "⌫", 1.5, "Delete")],
-      [fn("layer", "ABC", 1.5, "Letters"), fn("mic", "Mic", 1.5, "Speak or write instead"), ",", fn("space", "space", 4, "Space"), ".", fn("send", "Send", 2)],
+      [fn("layer", "ABC", 1.5, "Letters"), ",", fn("space", "space", 5.5, "Space"), ".", fn("send", "Send", 2)],
     ],
   };
 
   let kbdOpen = false;
-  let composerOnce = false;
   let layer = "letters";
   let shift = "off"; // "off" | "once" | "lock"
 
   const keyRows = () => [...keyboardEl.children].map((row) => [...row.children]);
-
-  function lockPrompt() {
-    composerOnce = false;
-    promptEl.readOnly = true;
-    promptEl.setAttribute("inputmode", "none");
-    if (statusEl.textContent === "Pinch to speak") setStatus("Ready");
-  }
 
   function showPromptEnd() {
     promptEl.scrollTop = promptEl.scrollHeight;
@@ -514,7 +504,6 @@
   }
 
   function openKeyboard() {
-    if (composerOnce) lockPrompt();
     kbdOpen = true;
     layer = "letters";
     shift = "off";
@@ -537,15 +526,6 @@
     if (focus) promptEl.focus();
   }
 
-  function useComposerOnce() {
-    closeKeyboard({ focus: false });
-    composerOnce = true;
-    promptEl.readOnly = false;
-    promptEl.removeAttribute("inputmode");
-    promptEl.focus();
-    setStatus("Pinch to speak");
-  }
-
   function pressKey(btn) {
     if (btn.dataset.ch) return insertText(btn.dataset.ch);
     switch (btn.dataset.k) {
@@ -560,7 +540,6 @@
         if (layer === "symbols") shift = "off"; else autoShift();
         renderKeyboard();
         break;
-      case "mic": useComposerOnce(); break;
       case "send":
         if (!promptEl.value.trim() || busy) return;
         closeKeyboard();
@@ -641,13 +620,10 @@
     return true;
   }
 
-  promptEl.addEventListener("click", () => { if (!composerOnce && !kbdOpen) openKeyboard(); });
-  document.addEventListener("focusin", (e) => { if (composerOnce && e.target !== promptEl) lockPrompt(); });
+  promptEl.addEventListener("click", () => { if (!kbdOpen) openKeyboard(); });
 
   // --- Input -----------------------------------------------------------------
 
-  // Text from the on-glasses composer arrives as a change event.
-  promptEl.addEventListener("change", () => { if (promptEl.value.trim()) send(); });
   speakBtn.addEventListener("click", () => setSpeak(!speakAloud));
   placeBtn.addEventListener("click", togglePlace);
   appsBtn.addEventListener("click", () => (view === "apps" ? showChat() : showApps()));
@@ -664,7 +640,7 @@
 
   function handleChatKey(e) {
     if (kbdOpen && handleKeyboardKey(e)) return;
-    if (!kbdOpen && !composerOnce && document.activeElement === promptEl) {
+    if (!kbdOpen && document.activeElement === promptEl) {
       if (e.key === "Enter") { e.preventDefault(); openKeyboard(); return; }
       if (e.key === "Backspace") { e.preventDefault(); backspace(); return; }
       if (typeTyped(e)) return;
@@ -680,8 +656,6 @@
         break;
       }
       case "Enter":
-        // With text already typed (e.g. in the browser simulator), Enter sends.
-        // On an empty box, let the pinch through so the glasses open the composer.
         if (document.activeElement === promptEl && promptEl.value.trim()) {
           e.preventDefault();
           send();
