@@ -131,6 +131,49 @@ textarea::placeholder { color: var(--dim); }
 .icon[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .icon:focus { border-color: var(--focus); }
 
+/* --- On-screen keyboard -------------------------------------------------- */
+.keyboard {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.keyboard[hidden] { display: none; }
+.kb-row { display: flex; gap: 5px; height: 50px; }
+.key {
+  flex: var(--w, 1) 1 0;
+  min-width: 0;
+  padding: 0;
+  font-size: 26px;
+  line-height: 1;
+  border-width: 2px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.key.fn { font-size: 19px; font-weight: 600; color: var(--dim); }
+.key.send { color: var(--accent); border-color: var(--accent); }
+.key[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.key.lock { background: var(--accent); color: var(--bg); }
+.key:focus {
+  border-color: var(--focus);
+  background: rgba(127, 212, 255, 0.28);
+  color: var(--text);
+  box-shadow: 0 0 0 2px rgba(127, 212, 255, 0.5);
+}
+
+body.kbd-open footer { height: 64px; }
+body.kbd-open footer .icon { display: none; }
+body.kbd-open textarea {
+  height: 64px;
+  padding: 15px 20px;
+  border-color: var(--accent);
+}
+body.kbd-open textarea:focus { border-color: var(--focus); }
+body.kbd-open .welcome { padding-top: 16px; }
+body.kbd-open .welcome .big { font-size: 32px; margin-bottom: 12px; }
+body.kbd-open .welcome .hint:not(:first-of-type) { display: none; }
+body.kbd-open .question { -webkit-line-clamp: 1; margin-bottom: 6px; }
+
 /* --- Apps Claude built ---------------------------------------------------- */
 .open-app {
   flex: none;

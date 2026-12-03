@@ -21,6 +21,7 @@
   const appsView = $("appsView");
   const appList = $("appList");
   const appsEmpty = $("appsEmpty");
+  const keyboardEl = $("keyboard");
 
   const store = {
     get(key, fallback) {
@@ -215,6 +216,7 @@
   async function send() {
     const text = promptEl.value.trim();
     if (!text || busy) return;
+    if (composerOnce) lockPrompt();
     busy = true;
     promptEl.value = "";
     if ("speechSynthesis" in window) speechSynthesis.cancel();
@@ -324,6 +326,7 @@
   // --- Apps view -------------------------------------------------------------
 
   async function showApps() {
+    if (kbdOpen) closeKeyboard({ focus: false });
     view = "apps";
     welcomeEl.hidden = true;
     exchangeEl.hidden = true;
@@ -401,6 +404,246 @@
     promptEl.focus();
   }
 
+  // --- On-screen keyboard ----------------------------------------------------
+  // The prompt stays read-only so a pinch never opens the glasses' voice /
+  // handwriting composer. The "Mic" key unlocks it for a single composer use.
+
+  const fn = (k, label, w = 1, aria = label) => ({ k, label, w, aria });
+  const LAYOUTS = {
+    letters: [
+      [..."qwertzuiopü"],
+      [..."asdfghjklöä"],
+      [fn("shift", "⇧", 1.5, "Shift"), ..."yxcvbnm", fn("back", "⌫", 1.5, "Delete")],
+      [fn("layer", "123", 1.5, "Numbers and symbols"), fn("mic", "Mic", 1.5, "Speak or write instead"), ",", fn("space", "space", 4, "Space"), ".", fn("send", "Send", 2)],
+    ],
+    symbols: [
+      [..."1234567890"],
+      [..."-/:;()€&@\""],
+      [..."ß?!'%+=#*", fn("back", "⌫", 1.5, "Delete")],
+      [fn("layer", "ABC", 1.5, "Letters"), fn("mic", "Mic", 1.5, "Speak or write instead"), ",", fn("space", "space", 4, "Space"), ".", fn("send", "Send", 2)],
+    ],
+  };
+
+  let kbdOpen = false;
+  let composerOnce = false;
+  let layer = "letters";
+  let shift = "off"; // "off" | "once" | "lock"
+
+  const keyRows = () => [...keyboardEl.children].map((row) => [...row.children]);
+
+  function lockPrompt() {
+    composerOnce = false;
+    promptEl.readOnly = true;
+    promptEl.setAttribute("inputmode", "none");
+    if (statusEl.textContent === "Pinch to speak") setStatus("Ready");
+  }
+
+  function showPromptEnd() {
+    promptEl.scrollTop = promptEl.scrollHeight;
+  }
+
+  function autoShift() {
+    if (shift === "lock" || layer !== "letters") return;
+    const v = promptEl.value;
+    shift = v === "" || /[.!?]\s$/.test(v) ? "once" : "off";
+  }
+
+  function updateKeyLabels() {
+    const upper = shift !== "off";
+    for (const btn of keyboardEl.querySelectorAll(".key")) {
+      if (btn.dataset.ch) btn.textContent = upper ? btn.dataset.ch.toUpperCase() : btn.dataset.ch;
+      if (btn.dataset.k === "shift") {
+        btn.setAttribute("aria-pressed", String(upper));
+        btn.classList.toggle("lock", shift === "lock");
+      }
+    }
+  }
+
+  function renderKeyboard() {
+    const rows = keyRows();
+    const active = document.activeElement;
+    const r = rows.findIndex((row) => row.includes(active));
+    const c = r >= 0 ? rows[r].indexOf(active) : -1;
+
+    keyboardEl.replaceChildren(...LAYOUTS[layer].map((keys) => {
+      const row = document.createElement("div");
+      row.className = "kb-row";
+      for (const key of keys) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "focusable key";
+        if (typeof key === "string") {
+          btn.dataset.ch = key;
+          btn.textContent = key;
+        } else {
+          btn.dataset.k = key.k;
+          btn.textContent = key.label;
+          btn.setAttribute("aria-label", key.aria);
+          btn.classList.add(key.k === "send" ? "send" : "fn");
+          btn.style.setProperty("--w", key.w);
+        }
+        row.append(btn);
+      }
+      return row;
+    }));
+    updateKeyLabels();
+
+    if (r >= 0) {
+      const next = keyRows();
+      const row = next[Math.min(r, next.length - 1)];
+      row[Math.min(c, row.length - 1)].focus();
+    }
+  }
+
+  function insertText(s) {
+    if (!s) return;
+    promptEl.value += shift !== "off" ? s.toUpperCase() : s;
+    if (shift === "once") shift = "off";
+    autoShift();
+    updateKeyLabels();
+    showPromptEnd();
+  }
+
+  function backspace() {
+    const chars = Array.from(promptEl.value);
+    chars.pop();
+    promptEl.value = chars.join("");
+    autoShift();
+    updateKeyLabels();
+    showPromptEnd();
+  }
+
+  function openKeyboard() {
+    if (composerOnce) lockPrompt();
+    kbdOpen = true;
+    layer = "letters";
+    shift = "off";
+    autoShift();
+    keyboardEl.hidden = false;
+    document.body.classList.add("kbd-open");
+    renderKeyboard();
+    keyRows()[1][5].focus();
+    showPromptEnd();
+    fitAnswer();
+    updateMore();
+  }
+
+  function closeKeyboard({ focus = true } = {}) {
+    kbdOpen = false;
+    keyboardEl.hidden = true;
+    document.body.classList.remove("kbd-open");
+    fitAnswer();
+    updateMore();
+    if (focus) promptEl.focus();
+  }
+
+  function useComposerOnce() {
+    closeKeyboard({ focus: false });
+    composerOnce = true;
+    promptEl.readOnly = false;
+    promptEl.removeAttribute("inputmode");
+    promptEl.focus();
+    setStatus("Pinch to speak");
+  }
+
+  function pressKey(btn) {
+    if (btn.dataset.ch) return insertText(btn.dataset.ch);
+    switch (btn.dataset.k) {
+      case "space": insertText(" "); break;
+      case "back": backspace(); break;
+      case "shift":
+        shift = shift === "off" ? "once" : shift === "once" ? "lock" : "off";
+        updateKeyLabels();
+        break;
+      case "layer":
+        layer = layer === "letters" ? "symbols" : "letters";
+        if (layer === "symbols") shift = "off"; else autoShift();
+        renderKeyboard();
+        break;
+      case "mic": useComposerOnce(); break;
+      case "send":
+        if (!promptEl.value.trim() || busy) return;
+        closeKeyboard();
+        send();
+        break;
+    }
+  }
+
+  keyboardEl.addEventListener("click", (e) => {
+    const btn = e.target.closest(".key");
+    if (btn) pressKey(btn);
+  });
+
+  function focusNearest(row, from) {
+    const box = from.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    let best = row[0];
+    let bestDist = Infinity;
+    for (const btn of row) {
+      const b = btn.getBoundingClientRect();
+      const d = Math.abs(b.left + b.width / 2 - x);
+      if (d < bestDist) { best = btn; bestDist = d; }
+    }
+    best.focus();
+  }
+
+  // Returns true when the key was handled by the keyboard.
+  function handleKeyboardKey(e) {
+    const rows = keyRows();
+    const active = document.activeElement;
+    const r = rows.findIndex((row) => row.includes(active));
+    switch (e.key) {
+      case "ArrowLeft":
+      case "ArrowRight": {
+        e.preventDefault();
+        if (r < 0) return true;
+        const row = rows[r];
+        const dir = e.key === "ArrowLeft" ? -1 : 1;
+        row[(row.indexOf(active) + dir + row.length) % row.length].focus();
+        return true;
+      }
+      case "ArrowUp":
+        e.preventDefault();
+        if (r > 0) focusNearest(rows[r - 1], active);
+        else if (r === 0) promptEl.focus();
+        else scrollAnswer(-1);
+        return true;
+      case "ArrowDown":
+        e.preventDefault();
+        if (r < 0) rows[1][5].focus();
+        else if (r < rows.length - 1) focusNearest(rows[r + 1], active);
+        return true;
+      case "Enter":
+        if (active === promptEl) {
+          e.preventDefault();
+          if (promptEl.value.trim() && !busy) { closeKeyboard(); send(); }
+          return true;
+        }
+        return false; // pinch on a key: the button's own click handles it
+      case "Escape":
+        if (busy && controller) return false;
+        e.preventDefault();
+        closeKeyboard();
+        return true;
+      case "Backspace":
+        e.preventDefault();
+        backspace();
+        return true;
+    }
+    return typeTyped(e);
+  }
+
+  // Lets a physical keyboard (browser / simulator) type into the read-only prompt.
+  function typeTyped(e) {
+    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return false;
+    e.preventDefault();
+    insertText(e.key);
+    return true;
+  }
+
+  promptEl.addEventListener("click", () => { if (!composerOnce && !kbdOpen) openKeyboard(); });
+  document.addEventListener("focusin", (e) => { if (composerOnce && e.target !== promptEl) lockPrompt(); });
+
   // --- Input -----------------------------------------------------------------
 
   // Text from the on-glasses composer arrives as a change event.
@@ -420,6 +663,12 @@
   }
 
   function handleChatKey(e) {
+    if (kbdOpen && handleKeyboardKey(e)) return;
+    if (!kbdOpen && !composerOnce && document.activeElement === promptEl) {
+      if (e.key === "Enter") { e.preventDefault(); openKeyboard(); return; }
+      if (e.key === "Backspace") { e.preventDefault(); backspace(); return; }
+      if (typeTyped(e)) return;
+    }
     switch (e.key) {
       case "ArrowUp": e.preventDefault(); scrollAnswer(-1); break;
       case "ArrowDown": e.preventDefault(); scrollAnswer(1); break;
