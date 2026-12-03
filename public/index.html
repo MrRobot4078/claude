@@ -18,7 +18,7 @@
   <main id="view" aria-live="polite">
     <div id="welcome" class="welcome">
       <p class="big">Ask me anything.</p>
-      <p class="hint">Pinch the box below to speak or write.</p>
+      <p class="hint">Pinch the box below to type.</p>
       <p class="hint">Or ask me to build an app for your glasses.</p>
       <p class="hint">Swipe ↑ ↓ to read · ← → to move</p>
     </div>
@@ -39,12 +39,13 @@
   <div id="more" class="more" hidden>▼ swipe down for more</div>
 
   <footer>
-    <textarea id="prompt" class="focusable" rows="1" placeholder="Ask Claude…" aria-label="Ask Claude"></textarea>
+    <textarea id="prompt" class="focusable" rows="1" placeholder="Ask Claude…" aria-label="Ask Claude" readonly inputmode="none"></textarea>
     <button id="speak" class="focusable icon" aria-label="Read answers aloud" aria-pressed="false"><span class="ico">🔈</span><span class="lbl">Voice</span></button>
     <button id="placeBtn" class="focusable icon" aria-label="Share my location with Claude" aria-pressed="false"><span class="ico">📍</span><span class="lbl">Place</span></button>
     <button id="appsBtn" class="focusable icon" aria-label="Your apps"><span class="ico">▦</span><span class="lbl">Apps</span></button>
     <button id="reset" class="focusable icon" aria-label="New chat"><span class="ico">＋</span><span class="lbl">New</span></button>
   </footer>
+  <div id="keyboard" class="keyboard" role="group" aria-label="Keyboard" hidden></div>
 
   <script src="app.js"></script>
 </body>
