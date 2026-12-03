@@ -25,7 +25,7 @@ html, body {
 body {
   display: flex;
   flex-direction: column;
-  padding: 20px 28px 24px;
+  padding: 20px 20px 24px;
   gap: 12px;
 }
 
@@ -85,9 +85,10 @@ main {
   margin-top: -8px;
 }
 
+/* Six controls share 560px: the ask box keeps ~190px, five 66px buttons. */
 footer {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   height: 88px;
   flex: none;
 }
@@ -109,21 +110,25 @@ footer {
   flex: 1;
   min-width: 0;
   height: 88px;
-  padding: 24px 22px;
-  font-size: 28px;
+  padding: 24px 14px;
+  font-size: 26px;
   line-height: 1.2;
   overflow: hidden;
   cursor: pointer;
 }
+/* Closed: one line, cut off with "…". Keyboard open: one wrapped line at a
+   time, scrolled to the end so the newest text is always in view. */
 .prompt-text {
   margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.prompt-text:empty::before { content: attr(data-placeholder); color: var(--dim); }
+.prompt-text:empty::before { content: attr(data-placeholder); color: var(--dim); white-space: nowrap; font-size: 0.92em; }
 
 .icon {
-  width: 76px;
+  width: 66px;
+  flex: none;
   cursor: pointer;
   padding: 0;
   display: flex;
@@ -132,8 +137,8 @@ footer {
   justify-content: center;
   gap: 2px;
 }
-.icon .ico { font-size: 30px; line-height: 1; }
-.icon .lbl { font-size: 18px; font-weight: 600; line-height: 1.1; }
+.icon .ico { font-size: 28px; line-height: 1; }
+.icon .lbl { font-size: 17px; font-weight: 600; line-height: 1.1; }
 .icon[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .icon:focus { border-color: var(--focus); }
 
@@ -171,10 +176,17 @@ body.kbd-open footer { height: 64px; }
 body.kbd-open footer .icon { display: none; }
 body.kbd-open .prompt {
   height: 64px;
-  padding: 15px 20px;
+  padding: 12px 20px;
+  font-size: 28px;
   border-color: var(--accent);
 }
 body.kbd-open .prompt:focus { border-color: var(--focus); }
+body.kbd-open .prompt-text {
+  height: 1.2em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
 body.kbd-open .welcome { padding-top: 16px; }
 body.kbd-open .welcome .big { font-size: 32px; margin-bottom: 12px; }
 body.kbd-open .welcome .hint:not(:first-of-type) { display: none; }

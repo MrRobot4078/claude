@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "check": "node --check server.js && node --check public/app.js"
+    "check": "node --check server.js && node --check apps.js && node --check photos.js && node --check public/app.js"
   },
   "engines": {
     "node": ">=22.9"
