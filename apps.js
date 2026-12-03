@@ -9,7 +9,7 @@ import { put, get, del } from "@vercel/blob";
 export const MAX_APP_BYTES = 512 * 1024;
 const ID_RE = /^[a-z0-9-]{1,64}$/;
 
-class NotFound extends Error {}
+export class NotFound extends Error {}
 
 class DiskFiles {
   constructor(dir) {
@@ -63,7 +63,7 @@ class BlobFiles {
 class UnavailableFiles {
   label = "unavailable";
   #fail() {
-    throw new Error("App storage isn't set up. In Vercel, open Storage and connect a Blob store to this project, then redeploy.");
+    throw new Error("Storage isn't set up. In Vercel, open Storage and connect a Blob store to this project, then redeploy.");
   }
   async read(name) {
     if (name === "index.json") throw new NotFound(name);
@@ -85,16 +85,21 @@ export function blobEnvNames() {
   return Object.keys(process.env).filter((k) => k.includes("BLOB")).sort();
 }
 
-export function createAppStore({ dir }) {
+// Files under `prefix` in Vercel Blob when it's connected, otherwise in `dir` on disk.
+export function createFiles({ prefix, dir }) {
   const access = process.env.BLOB_ACCESS || "private";
   const token = findEnv("BLOB_READ_WRITE_TOKEN");
-  if (token) return new AppStore(new BlobFiles("apps/", access, { token }));
+  if (token) return new BlobFiles(prefix, access, { token });
   // Newer Vercel Blob connections use the project's OIDC identity plus a store id.
   const storeId = findEnv("BLOB_STORE_ID");
-  if (storeId) return new AppStore(new BlobFiles("apps/", access, { storeId }));
-  // Vercel's filesystem is read-only, so without Blob there is nowhere to keep apps.
-  if (process.env.VERCEL) return new AppStore(new UnavailableFiles());
-  return new AppStore(new DiskFiles(dir));
+  if (storeId) return new BlobFiles(prefix, access, { storeId });
+  // Vercel's filesystem is read-only, so without Blob there is nowhere to keep files.
+  if (process.env.VERCEL) return new UnavailableFiles();
+  return new DiskFiles(dir);
+}
+
+export function createAppStore({ dir }) {
+  return new AppStore(createFiles({ prefix: "apps/", dir }));
 }
 
 export class AppStore {

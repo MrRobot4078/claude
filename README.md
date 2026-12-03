@@ -7,11 +7,22 @@ Claude can also **write new apps for your glasses**. Say *"make me a pomodoro ti
 - **Pinch the "Ask Claude…" box** to open the on-screen keyboard. Move between keys with swipes, pinch to type, and pick **Send** when you're done. The glasses' voice and handwriting input is turned off.
 - **Swipe ↑ / ↓** to page through long answers.
 - **Swipe ← / →** to move between the ask box and the buttons:
+  - **📷 Photo:** asks Claude about the newest photo you sent from your phone (see below).
   - **🔈 Voice:** reads Claude's answers aloud (🔊 when on).
   - **📍 Place:** shares your location so "near me" and "here" questions work. Your first pinch asks for permission. It uses your phone's location, and the server turns it into a neighborhood and city with OpenStreetMap.
   - **▦ Apps:** the apps Claude has built for you.
   - **＋ New:** starts a new chat.
 - **Back gesture** while Claude is answering stops the reply.
+
+### Photos
+
+Meta doesn't let web apps use the glasses' camera, so photos go through your phone:
+
+1. Take a photo with the glasses (or your phone). Glasses photos show up in the Meta AI app; save the one you want to your phone.
+2. On your phone, open `https://YOUR-APP-URL/photo?key=YOUR_ACCESS_TOKEN` (bookmark it; the key is remembered). Choose the photo, optionally type what Claude should do (*"solve the tasks"*), and tap **Send to glasses**. On a computer you can also paste or drop a photo there.
+3. On the glasses, pinch **📷 Photo**. Claude answers about that photo. Whatever you typed on the glasses keyboard first is used as the question; otherwise the question from your phone, otherwise Claude says what's in the photo and answers any questions on it.
+
+Ask follow-up questions with the keyboard as usual; Claude still sees the photo. The server keeps only the 5 newest photos (in the Blob store, or `data/photos/` on disk) and deletes older ones.
 
 ### Apps Claude builds
 
@@ -20,7 +31,7 @@ Claude can also **write new apps for your glasses**. Say *"make me a pomodoro ti
 - **▦ Your apps** lists everything Claude has built. Pinch one to open it. Swipe → then pinch twice on ✕ to delete it.
 - Inside an app, the **back gesture** returns you to your app list.
 
-**What Claude can't change:** Meta only lets outside code run as web apps, so Claude can't touch the glasses' system software, settings, firmware or Meta's built-in apps. Claude's apps can use the display, swipes and pinches, the voice/handwriting composer, text-to-speech, motion sensors, your phone's location, local storage and the internet. The camera and microphone aren't open to web apps yet.
+**What Claude can't change:** Meta only lets outside code run as web apps, so Claude can't touch the glasses' system software, settings, firmware or Meta's built-in apps. Claude's apps can use the display, swipes and pinches, the voice/handwriting composer, text-to-speech, motion sensors, your phone's location, local storage and the internet. The camera and microphone aren't open to web apps yet (that's why photos come from the phone page).
 
 Claude searches the web for anything current or local, like weather, news, scores, hours and places nearby, and it always knows your local time. Claude knows it's on a small heads-up display, so it keeps replies short and in plain text. Your conversation is kept on the glasses between sessions until you tap ＋.
 
@@ -30,9 +41,10 @@ Claude searches the web for anything current or local, like weather, news, score
 Glasses (web app)  ──HTTPS──▶  server.js  ──▶  Claude API
  public/*                       holds your API key
  /apps/<id>/  ◀──────────────   Vercel Blob or data/apps/  (apps Claude wrote)
+Phone /photo  ──upload──▶       Vercel Blob or data/photos/ (photos for 📷)
 ```
 
-The glasses load a normal web page. `server.js` serves that page and forwards chat requests to Claude, so your API key never reaches the glasses. Claude has four tools on the server: `list_apps`, `read_app`, `save_app` and `delete_app`. Each app it writes is one HTML file, saved to Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set and to `APPS_DIR` otherwise. It's served at `/apps/<id>/`.
+The glasses load a normal web page. `server.js` serves that page and forwards chat requests to Claude, so your API key never reaches the glasses. Photos are uploaded once from the phone; chat requests only carry the photo's id and the server adds the image for Claude. Claude has four tools on the server: `list_apps`, `read_app`, `save_app` and `delete_app`. Each app it writes is one HTML file, saved to Vercel Blob when `BLOB_READ_WRITE_TOKEN` is set and to `APPS_DIR` otherwise. It's served at `/apps/<id>/`.
 
 ## 1. Deploy it on Vercel (the glasses need HTTPS)
 
@@ -43,7 +55,7 @@ Meta's glasses only load `https://` web apps. Vercel gives you that for free, an
    - `ANTHROPIC_API_KEY`: your Claude API key (https://platform.claude.com/settings/keys)
    - `ACCESS_TOKEN`: any long random passcode you make up. The glasses send it with every request.
 3. **Deploy.**
-4. **Connect storage for the apps Claude builds.** In the project, open **Storage → Create → Blob**. Choose **Private** access and connect it to the project. Vercel adds `BLOB_READ_WRITE_TOKEN` for you.
+4. **Connect storage for the apps Claude builds and your photos.** In the project, open **Storage → Create → Blob**. Choose **Private** access and connect it to the project. Vercel adds `BLOB_READ_WRITE_TOKEN` for you.
 5. **Redeploy** (Deployments → ⋯ → Redeploy) so the app picks up the storage token.
 
 Your app URL is the project's production domain, e.g. `https://claude-yourname.vercel.app` (Vercel picks the exact name).

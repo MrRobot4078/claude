@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { createAppStore, blobEnvNames, MAX_APP_BYTES } from "./apps.js";
+import { createPhotoStore, PHOTO_ID_RE, MAX_PHOTO_BYTES } from "./photos.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, "public");
@@ -17,6 +18,8 @@ const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5";
 const EFFORT = process.env.CLAUDE_EFFORT || "medium";
 const ACCESS_TOKEN = process.env.ACCESS_TOKEN || "";
 const APPS_DIR = path.resolve(here, process.env.APPS_DIR || "data/apps");
+// Photos sent from the phone sit next to the apps folder when there is no Blob store.
+const PHOTOS_DIR = path.join(path.dirname(APPS_DIR), "photos");
 
 const BASE_PROMPT = `You are Claude, answering on the heads-up display of Meta Ray-Ban Display smart glasses.
 The screen is a small 600x600 square and the wearer is often walking or doing something else.
@@ -43,7 +46,17 @@ Use the web_search tool for anything current, local or checkable: weather, news,
 Messages may end with a [Context from the glasses: ...] note giving the wearer's local time and, when shared, their location. Use it for "near me", "here", "now" and "today" questions; don't mention it otherwise.
 Never put URLs, source lists or citation markers in replies; just give the answer, naming a source briefly only when it matters.`;
 
-const SYSTEM_PROMPT = (process.env.SYSTEM_PROMPT || BASE_PROMPT) + "\n" + SEARCH_PROMPT + "\n" + APP_BUILDER_PROMPT;
+const PHOTO_PROMPT = `
+The wearer can send you a photo (taken with the glasses or their phone) together with a question. Look at it closely and answer what they asked.
+If the photo shows questions, exercises or a worksheet, answer each one briefly and in order, numbering them like the photo does. Give the result first and a one-line reason only where it helps.
+If part of the photo is blurry, cut off or unreadable, say which part so they can retake it. Don't describe the photo back to them unless they ask what it shows.`;
+
+// Used when the wearer sends a photo without typing a question.
+const DEFAULT_PHOTO_QUESTION =
+  "[No question typed. Say briefly what the photo shows; if it contains questions or tasks, answer them. Reply in the language of the text in the photo, or in English if it has none.]";
+
+const SYSTEM_PROMPT =
+  (process.env.SYSTEM_PROMPT || BASE_PROMPT) + "\n" + SEARCH_PROMPT + "\n" + PHOTO_PROMPT + "\n" + APP_BUILDER_PROMPT;
 
 const MAX_MESSAGES = 40;
 const MAX_CHARS = 20000;
@@ -56,6 +69,7 @@ const client = new Anthropic(
     : {},
 );
 const apps = createAppStore({ dir: APPS_DIR });
+const photos = createPhotoStore({ dir: PHOTOS_DIR });
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -272,24 +286,82 @@ async function readBody(req, limit = 256 * 1024) {
 const authorized = (req) => !ACCESS_TOKEN || req.headers["x-access-token"] === ACCESS_TOKEN;
 
 // Keep only well-formed, alternating text turns that start with the user.
+// A user turn may carry `photo` (an id from /api/photo) and then needs no text.
 function sanitizeMessages(raw) {
   if (!Array.isArray(raw)) return null;
+  const hasPhoto = (m) => m.role === "user" && typeof m.photo === "string" && PHOTO_ID_RE.test(m.photo);
   const messages = raw
     .filter(
       (m) =>
         m &&
         (m.role === "user" || m.role === "assistant") &&
         typeof m.content === "string" &&
-        m.content.trim() !== "",
+        (m.content.trim() !== "" || hasPhoto(m)),
     )
     .slice(-MAX_MESSAGES)
-    .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_CHARS) }));
+    .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_CHARS), ...(hasPhoto(m) ? { photo: m.photo } : {}) }));
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length || messages.at(-1).role !== "user") return null;
   for (let i = 1; i < messages.length; i++) {
     if (messages[i].role === messages[i - 1].role) return null;
   }
   return messages;
+}
+
+// --- Photos ------------------------------------------------------------------
+
+// The newest photo in the conversation goes to Claude as an image; older ones are
+// left out to keep requests small and only noted in the text.
+async function attachPhotos(messages) {
+  const newest = messages.findLastIndex((m) => m.photo);
+  const out = [];
+  for (let i = 0; i < messages.length; i++) {
+    const { photo, ...m } = messages[i];
+    if (!photo) {
+      out.push(m);
+      continue;
+    }
+    const image = i === newest ? await photos.load(photo) : null;
+    if (!image) {
+      const note = i === newest ? "[The wearer sent a photo, but it is no longer available.]" : "[The wearer sent a photo here.]";
+      out.push({ role: "user", content: `${note}\n${m.content}` });
+      continue;
+    }
+    out.push({
+      role: "user",
+      content: [
+        { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } },
+        { type: "text", text: m.content },
+      ],
+    });
+  }
+  return out;
+}
+
+const DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+// POST /api/photo  { image: "data:image/jpeg;base64,...", question?: string }
+async function handlePhotoUpload(req, res) {
+  let body;
+  try {
+    body = JSON.parse(await readBody(req, 8 * 1024 * 1024));
+  } catch (err) {
+    return sendJson(res, err.message === "Request too large" ? 413 : 400, {
+      error: err.message === "Request too large" ? "Photo is too large." : "Invalid request",
+    });
+  }
+  const match = typeof body?.image === "string" ? body.image.match(DATA_URL_RE) : null;
+  if (!match) return sendJson(res, 400, { error: "Send a JPEG, PNG, WebP or GIF photo." });
+  const [, mediaType, data] = match;
+  if (Math.floor((data.length * 3) / 4) > MAX_PHOTO_BYTES) return sendJson(res, 413, { error: "Photo is larger than 5 MB." });
+  const question = typeof body.question === "string" ? body.question.trim().slice(0, 500) : "";
+  try {
+    const photo = await photos.save({ mediaType, data, question });
+    return sendJson(res, 200, { ok: true, photo });
+  } catch (err) {
+    console.error("Saving photo failed:", err);
+    return sendJson(res, 500, { error: String(err.message || "Couldn't save the photo.") });
+  }
 }
 
 // --- Chat --------------------------------------------------------------------
@@ -316,10 +388,19 @@ async function handleChat(req, res) {
   }
   if (!messages) return sendJson(res, 400, { error: "Invalid conversation" });
 
+  for (const m of messages) {
+    if (m.photo && !m.content.trim()) m.content = DEFAULT_PHOTO_QUESTION;
+  }
   const context = await buildContext(rawContext);
   if (context.note) {
     const last = messages.at(-1);
     messages[messages.length - 1] = { ...last, content: last.content + context.note };
+  }
+  try {
+    messages = await attachPhotos(messages);
+  } catch (err) {
+    console.error("Loading photo failed:", err);
+    return sendJson(res, 500, { error: "Couldn't load the photo. Try sending it again." });
   }
   const tools = [...TOOLS, webSearchTool(context.place, context.timezone)];
 
@@ -344,7 +425,7 @@ async function handleChat(req, res) {
     let parseRetries = 0;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       emit({ type: "round" });
-      current =client.beta.messages.stream({
+      current = client.beta.messages.stream({
         model: MODEL,
         max_tokens: 32000,
         system: SYSTEM_PROMPT,
@@ -481,6 +562,14 @@ async function handleApi(req, res, url) {
   }
   if (!authorized(req)) return sendJson(res, 401, { error: "Wrong or missing access key" });
   if (req.method === "GET" && url.pathname === "/api/apps") return sendJson(res, 200, { apps: await apps.list() });
+  if (req.method === "POST" && url.pathname === "/api/photo") return handlePhotoUpload(req, res);
+  if (req.method === "GET" && url.pathname === "/api/photo/latest") {
+    try {
+      return sendJson(res, 200, { photo: await photos.latest() });
+    } catch (err) {
+      return sendJson(res, 500, { error: String(err.message || "Couldn't load photos.") });
+    }
+  }
   const m = url.pathname.match(/^\/api\/apps\/([a-z0-9-]{1,64})$/);
   if (m && req.method === "DELETE") {
     try {
@@ -496,6 +585,7 @@ async function handleApi(req, res, url) {
 async function serveStatic(req, res, url) {
   let pathname = decodeURIComponent(url.pathname);
   if (pathname === "/") pathname = "/index.html";
+  else if (pathname === "/photo" || pathname === "/photo/") pathname = "/photo.html";
   const filePath = path.normalize(path.join(publicDir, pathname));
   if (!filePath.startsWith(publicDir + path.sep)) {
     res.writeHead(403).end();
